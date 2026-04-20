@@ -411,10 +411,13 @@
                 <h2>Ping 测试</h2>
                 
                 <div class="input-group">
-                    <label for="pingHost">主机名或 IP 地址</label>
+                    <label for="pingHost">测试目标</label>
                     <div class="input-wrapper">
-                        <input type="text" id="pingHost" placeholder="例如: google.com 或 8.8.8.8" value="google.com">
+                        <input type="text" id="pingHost" placeholder="使用公共延迟测试 API" value="https://httpbin.org/delay/0" readonly style="background: rgba(60, 60, 80, 0.6); cursor: not-allowed;">
                     </div>
+                    <p style="margin-top: 8px; font-size: 0.85rem; color: #808080;">
+                        💡 使用支持 CORS 的公共 API 测量延迟，非真实 ICMP Ping
+                    </p>
                 </div>
 
                 <div class="button-group">
@@ -440,8 +443,11 @@
                 <div class="input-group">
                     <label for="httpUrl">目标 URL</label>
                     <div class="input-wrapper">
-                        <input type="text" id="httpUrl" placeholder="例如: https://www.example.com" value="https://www.example.com">
+                        <input type="text" id="httpUrl" placeholder="例如: https://httpbin.org/get" value="https://httpbin.org/get">
                     </div>
+                    <p style="margin-top: 8px; font-size: 0.85rem; color: #808080;">
+                        💡 跨域请求可能被阻止，建议：1) 使用支持 CORS 的 API (如 httpbin.org)，2) 安装浏览器 CORS 插件，3) 测试同源地址
+                    </p>
                 </div>
 
                 <div class="button-group">
@@ -463,8 +469,8 @@
         </div>
 
         <div class="footer">
-            <p>💡 提示：Ping 测试使用 fetch 模拟延迟测量（非真实 ICMP 协议），超时时间为 5 秒。</p>
-            <p>由于浏览器同源策略限制，跨域请求可能会被阻止。</p>
+            <p>ℹ️ Ping 测试：基于 HTTPS 请求测量延迟（非真实 ICMP 协议），使用公共 API: httpbin.org</p>
+            <p>⚠️ HTTP 请求：跨域请求可能被浏览器 CORS 策略阻止，建议使用支持 CORS 的 API 或安装 CORS 插件</p>
         </div>
     </div>
 
@@ -486,47 +492,45 @@
         updateTime();
         setInterval(updateTime, 1000);
 
-        const PING_COUNT = 5;
+        const PING_COUNT = 3;
         const TIMEOUT = 5000;
+        const PING_API = 'https://httpbin.org/delay/0';
 
-        async function measureLatency(host) {
-            const url = host.startsWith('http') ? host : `https://${host}`;
+        async function measureLatency() {
             const startTime = performance.now();
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), TIMEOUT);
 
             try {
-                await fetch(url, {
-                    method: 'HEAD',
-                    mode: 'no-cors',
+                const response = await fetch(PING_API, {
+                    method: 'GET',
+                    mode: 'cors',
                     signal: controller.signal,
                     cache: 'no-store'
                 });
                 clearTimeout(timeoutId);
                 const endTime = performance.now();
-                return { success: true, latency: Math.round(endTime - startTime) };
+                
+                if (response.ok) {
+                    return { success: true, latency: Math.round(endTime - startTime), status: response.status };
+                } else {
+                    return { success: false, error: 'http_error', message: `HTTP 错误: ${response.status} ${response.statusText}`, latency: Math.round(endTime - startTime) };
+                }
             } catch (error) {
                 clearTimeout(timeoutId);
                 const endTime = performance.now();
                 
                 if (error.name === 'AbortError') {
-                    return { success: false, error: 'timeout', message: '请求超时 (5秒)' };
+                    return { success: false, error: 'timeout', message: '请求超时 (5秒)', latency: Math.round(endTime - startTime) };
                 }
                 
-                return { success: true, latency: Math.round(endTime - startTime), note: '跨域或网络错误，但已测量延迟' };
+                return { success: false, error: 'network', message: '不可达 - 网络错误或 CORS 限制', latency: Math.round(endTime - startTime) };
             }
         }
 
         async function startPingTest() {
-            const hostInput = document.getElementById('pingHost');
-            const host = hostInput.value.trim();
             const resultDiv = document.getElementById('pingResult');
             const btnPing = document.getElementById('btnPing');
-
-            if (!host) {
-                showError(resultDiv, '请输入主机名或 IP 地址');
-                return;
-            }
 
             btnPing.disabled = true;
             btnPing.innerHTML = '<span class="loading"></span> 测试中...';
@@ -535,43 +539,44 @@
             resultDiv.innerHTML = `
                 <div style="text-align: center; padding: 20px;">
                     <span class="loading" style="width: 40px; height: 40px;"></span>
-                    <p style="margin-top: 15px; color: #a0a0a0;">正在测试: ${host} (共 ${PING_COUNT} 次)</p>
+                    <p style="margin-top: 15px; color: #a0a0a0;">正在测试: ${PING_API} (共 ${PING_COUNT} 次)</p>
                 </div>
             `;
 
             const results = [];
 
             for (let i = 0; i < PING_COUNT; i++) {
-                const result = await measureLatency(host);
+                const result = await measureLatency();
                 results.push(result);
 
-                updatePingProgress(resultDiv, results, host);
+                updatePingProgress(resultDiv, results);
 
                 if (i < PING_COUNT - 1) {
-                    await new Promise(resolve => setTimeout(resolve, 500));
+                    await new Promise(resolve => setTimeout(resolve, 300));
                 }
             }
 
-            displayPingResults(resultDiv, results, host);
+            displayPingResults(resultDiv, results);
 
             btnPing.disabled = false;
             btnPing.innerHTML = '🔍 开始 Ping';
         }
 
-        function updatePingProgress(resultDiv, results, host) {
+        function updatePingProgress(resultDiv, results) {
             const successCount = results.filter(r => r.success).length;
             const attemptsHtml = results.map((r, i) => {
                 if (r.success) {
                     return `<span class="attempt-item success">#${i + 1}: ${r.latency}ms</span>`;
                 } else {
-                    return `<span class="attempt-item failed">#${i + 1}: ${r.error === 'timeout' ? '超时' : '失败'}</span>`;
+                    const errorText = r.error === 'timeout' ? '超时' : '不可达';
+                    return `<span class="attempt-item failed">#${i + 1}: ${errorText}</span>`;
                 }
             }).join('');
 
             resultDiv.innerHTML = `
                 <div style="text-align: center; padding: 10px;">
                     <span class="loading"></span>
-                    <p style="margin-top: 10px; color: #a0a0a0;">正在测试: ${host} (${results.length}/${PING_COUNT})</p>
+                    <p style="margin-top: 10px; color: #a0a0a0;">正在测试: ${PING_API} (${results.length}/${PING_COUNT})</p>
                     <p style="margin-top: 5px; color: #00ff88;">成功: ${successCount} / ${results.length}</p>
                 </div>
                 <div class="ping-attempts">
@@ -583,7 +588,7 @@
             `;
         }
 
-        function displayPingResults(resultDiv, results, host) {
+        function displayPingResults(resultDiv, results) {
             const successResults = results.filter(r => r.success);
             const failedResults = results.filter(r => !r.success);
             
@@ -599,11 +604,14 @@
                 maxLatency = Math.max(...latencies);
             }
 
+            const allFailed = failedResults.length === results.length;
+            const hasTimeout = results.some(r => r.error === 'timeout');
+
             const attemptsHtml = results.map((r, i) => {
                 if (r.success) {
                     return `<span class="attempt-item success">#${i + 1}: ${r.latency}ms</span>`;
                 } else {
-                    const errorText = r.error === 'timeout' ? '超时' : '失败';
+                    const errorText = r.error === 'timeout' ? '超时' : '不可达';
                     return `<span class="attempt-item failed">#${i + 1}: ${errorText}</span>`;
                 }
             }).join('');
@@ -628,9 +636,15 @@
                     </div>
                 </div>
 
+                ${allFailed ? `
+                <div class="error-message">
+                    目标不可达 - ${hasTimeout ? '请求超时或网络连接失败' : '网络错误或 CORS 限制'}
+                </div>
+                ` : ''}
+
                 <div class="detail-section">
-                    <h4>目标主机</h4>
-                    <div class="detail-box">${escapeHtml(host)}</div>
+                    <h4>测试目标</h4>
+                    <div class="detail-box">${escapeHtml(PING_API)}</div>
                 </div>
 
                 <div class="ping-attempts">
@@ -643,9 +657,10 @@
                 <div class="detail-section" style="margin-top: 15px;">
                     <h4>测试说明</h4>
                     <div class="detail-box" style="color: #808080; font-size: 0.8rem;">
-⚠️ 由于浏览器安全限制，此工具使用 fetch HEAD 请求模拟 Ping 测试（非真实 ICMP 协议）。
-   跨域请求可能会被 CORS 策略阻止，但仍可测量 TCP 握手延迟。
+ℹ️ 此 Ping 非真实 ICMP 协议，基于 HTTPS 请求测量延迟。
+   使用公共 API: httpbin.org (支持 CORS)
    超时时间: 5秒
+   测试次数: ${PING_COUNT} 次
                     </div>
                 </div>
             `;
